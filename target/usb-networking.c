@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR GPL-2.0
 /*
- * usb-networking: Direct point-to-point IPv4 over xHCI Debug Capability (DbC).
+ * usb-networking: Direct point-to-point dual-stack IPv4/IPv6 over xHCI DbC.
  * Implements Intel xHCI 1.2b section 7.6 while leaving normal xHCI host ports untouched.
  */
 #include <linux/module.h>
@@ -376,23 +376,37 @@ static void receive(u8 *p, int n)
 {
 	struct net_device *dev = d->dev;
 	struct sk_buff *skb;
-	int len;
+	__be16 proto;
+	int len, ver;
 	if (!netif_running(dev)) {
 		if (d->benchmark)
 			raw_rx += n;
 		return;
 	}
-	if (n < 20 || (p[0] >> 4) != 4)
+	if (n < 20)
 		goto bad;
-	len = get_unaligned_be16(p + 2);
-	if (len < 20 || len > READ_ONCE(dev->mtu) || n != len + (!(len % 1024)))
+	ver = p[0] >> 4;
+	if (ver == 4) {
+		len = get_unaligned_be16(p + 2);
+		if (len < 20)
+			goto bad;
+		proto = htons(ETH_P_IP);
+	} else if (ver == 6) {
+		if (n < 40)
+			goto bad;
+		len = 40 + get_unaligned_be16(p + 4);
+		proto = htons(ETH_P_IPV6);
+	} else {
+		goto bad;
+	}
+	if (len > READ_ONCE(dev->mtu) || n != len + (!(len % 1024)))
 		goto bad;
 	skb = alloc_rx_skb(dev, p, len);
 	if (!skb) {
 		dev->stats.rx_dropped++;
 		return;
 	}
-	skb->protocol = htons(ETH_P_IP);
+	skb->protocol = proto;
 	skb_reset_mac_header(skb);
 	dev->stats.rx_bytes += len;
 	dev->stats.rx_packets++;
@@ -561,12 +575,15 @@ static int run(void *unused)
 }
 static netdev_tx_t start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
-	if (unlikely(skb->protocol != htons(ETH_P_IP) || skb->len > MAX_MTU || skb->len < 20 ||
-		     !netif_carrier_ok(dev))) {
-		dev->stats.tx_dropped++;
-		dev_kfree_skb_any(skb);
-		return NETDEV_TX_OK;
-	}
+	int min_len;
+	if (skb->protocol == htons(ETH_P_IP))
+		min_len = 20;
+	else if (skb->protocol == htons(ETH_P_IPV6))
+		min_len = 40;
+	else
+		goto drop;
+	if (unlikely(skb->len > MAX_MTU || skb->len < min_len || !netif_carrier_ok(dev)))
+		goto drop;
 	skb_queue_tail(&d->txq, skb);
 	if (skb_queue_len(&d->txq) >= 128) {
 		netif_stop_queue(dev);
@@ -574,6 +591,10 @@ static netdev_tx_t start_xmit(struct sk_buff *skb, struct net_device *dev)
 			netif_wake_queue(dev);
 	}
 	wake_up_interruptible(&d->wait);
+	return NETDEV_TX_OK;
+drop:
+	dev->stats.tx_dropped++;
+	dev_kfree_skb_any(skb);
 	return NETDEV_TX_OK;
 }
 static int dev_open_dbc(struct net_device *dev)
@@ -713,4 +734,4 @@ static void __exit usbnet_exit(void)
 module_init(usbnet_init);
 module_exit(usbnet_exit);
 MODULE_LICENSE("Dual MIT/GPL");
-MODULE_DESCRIPTION("USBNet: Direct point-to-point IPv4 over xHCI Debug Capability (DbC)");
+MODULE_DESCRIPTION("USBNet: Direct point-to-point dual-stack IPv4/IPv6 over xHCI DbC");

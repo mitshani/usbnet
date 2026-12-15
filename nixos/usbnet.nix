@@ -5,6 +5,8 @@
 let
   localIp = "10.99.0.2";
   peerIp = "10.99.0.1";
+  localIp6 = "fd99::2";
+  peerIp6 = "fd99::1";
   ifname = "usbnet0";
 
   usbnetHost = pkgs.runCommand "usbnet-host" {
@@ -22,13 +24,16 @@ let
     done
     test -e /sys/class/net/${ifname}/tun_flags
     if [ -f /proc/sys/net/ipv6/conf/${ifname}/disable_ipv6 ]; then
-      echo 1 > /proc/sys/net/ipv6/conf/${ifname}/disable_ipv6
+      echo 0 > /proc/sys/net/ipv6/conf/${ifname}/disable_ipv6
+      echo 0 > /proc/sys/net/ipv6/conf/${ifname}/accept_ra
+      echo 0 > /proc/sys/net/ipv6/conf/${ifname}/dad_transmits
     fi
     if [ -f /proc/sys/net/ipv4/conf/${ifname}/rp_filter ]; then
       echo 2 > /proc/sys/net/ipv4/conf/${ifname}/rp_filter
     fi
     ${pkgs.iproute2}/bin/ip link set dev ${ifname} mtu 64000 gso_max_size 64000 gso_max_segs 1 up
     ${pkgs.iproute2}/bin/ip address replace ${localIp} peer ${peerIp}/32 dev ${ifname}
+    ${pkgs.iproute2}/bin/ip -6 address replace ${localIp6} peer ${peerIp6}/128 dev ${ifname} nodad
   '';
 in
 {

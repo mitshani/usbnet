@@ -1,6 +1,6 @@
 # usbnet
 
-Direct **multi-gigabit IPv4 networking over a plain USB-C (USB 3.2 / USB4) cable** between two Linux PCs — **no Thunderbolt, no USB4 host controller, no USB Ethernet adapters, and no USB device-mode (xDCI) hardware required.**
+Direct **multi-gigabit dual-stack (IPv4 + IPv6) networking over a plain USB-C (USB 3.2 / USB4) cable** between two Linux PCs — **no Thunderbolt, no USB4 host controller, no USB Ethernet adapters, and no USB device-mode (xDCI) hardware required.**
 
 `usbnet` hijacks the **xHCI Debug Capability (DbC)** block already built into modern Intel xHCI host controllers (xHCI 1.2b, §7.6) and turns its SuperSpeed/SuperSpeed+ bulk DMA rings into a real Linux `net_device` (`usbnet0`) with 64 KB MTU and zero-copy USBFS transfers.
 
@@ -30,7 +30,7 @@ Tested between two standard Linux x86_64 machines (no Thunderbolt/USB4) connecte
                                    10 Gbps   order-0 page-frag RX, 1-seg GSO cap
 ```
 
-- **Target (`target/usb-networking.c`):** Out-of-tree Linux kernel module that claims only the idle xHCI DbC extended capability (leaving normal USB ports/HID untouched), allocates coherent DMA rings via the controller's PCI device (VT-d / DMAR safe), uses order-0 4 KiB page fragments on RX (immune to memory fragmentation at 64 KB MTU), and exposes a standard point-to-point IPv4 interface (`usbnet0`).
+- **Target (`target/usb-networking.c`):** Out-of-tree Linux kernel module that claims only the idle xHCI DbC extended capability (leaving normal USB ports/HID untouched), allocates coherent DMA rings via the controller's PCI device (VT-d / DMAR safe), uses order-0 4 KiB page fragments on RX (immune to memory fragmentation at 64 KB MTU), and exposes a standard point-to-point dual-stack IPv4/IPv6 interface (`usbnet0`).
 - **Host (`host/usbnet_host.c`):** Zero-dependency C userspace daemon using Linux `usbdevfs` asynchronous zero-copy `mmap` bulk URBs (with automatic copy fallback) bridged to a `TUN` interface, with automatic hotplug/re-enumeration recovery.
 
 ## Requirements
@@ -58,10 +58,11 @@ cat /sys/bus/pci/devices/0000:00:14.0/dbc   # should print: disabled
 # or pass pci_bdf=0000:00:14.0 explicitly)
 sudo insmod usb-networking.ko
 
-# Assign point-to-point IPv4 (example: 10.99.0.1 <-> 10.99.0.2)
-sudo sysctl -w net.ipv6.conf.usbnet0.disable_ipv6=1
-sudo ip addr replace 10.99.0.1 peer 10.99.0.2/32 dev usbnet0
+# Assign point-to-point IPv4 + IPv6 (example: 10.99.0.1 / fd99::1 <-> 10.99.0.2 / fd99::2)
+sudo sysctl -w net.ipv6.conf.usbnet0.accept_ra=0 net.ipv6.conf.usbnet0.dad_transmits=0
 sudo ip link set dev usbnet0 mtu 64000 gso_max_size 64000 gso_max_segs 1 up
+sudo ip addr replace 10.99.0.1 peer 10.99.0.2/32 dev usbnet0
+sudo ip -6 addr replace fd99::1 peer fd99::2/128 dev usbnet0 nodad
 ```
 
 ### 2. Host machine (runs `usbnet-host`)
@@ -73,13 +74,15 @@ make
 # Start daemon (auto-detects USBNet 1d6b:0012 on any port)
 sudo ./usbnet-host &
 
-# Configure TUN interface
-sudo sysctl -w net.ipv6.conf.usbnet0.disable_ipv6=1
+# Configure TUN interface (dual-stack IPv4 + IPv6)
+sudo sysctl -w net.ipv6.conf.usbnet0.accept_ra=0 net.ipv6.conf.usbnet0.dad_transmits=0
 sudo ip link set dev usbnet0 mtu 64000 gso_max_size 64000 gso_max_segs 1 up
 sudo ip addr replace 10.99.0.2 peer 10.99.0.1/32 dev usbnet0
+sudo ip -6 addr replace fd99::2 peer fd99::1/128 dev usbnet0 nodad
 
-# Test!
+# Test both IPv4 and IPv6!
 ping -I usbnet0 -c 5 10.99.0.1
+ping -6 -I usbnet0 -c 5 fd99::1
 ```
 
 ## Persistence
@@ -125,7 +128,7 @@ python3 bench/integrity.py client --bind 10.99.0.2 --peer 10.99.0.1 --port <PORT
 ## Caveats & Safety Notes
 
 - **Experimental kernel code:** `usb-networking.ko` borrows `xhci_hcd`'s DbC MMIO mapping using BTF-derived struct offsets for the running kernel. Never enable stock `/sys/bus/pci/devices/<bdf>/dbc` while `usb-networking.ko` is loaded, and always unload `usb-networking.ko` before unbinding `xhci_hcd`.
-- **Unencrypted point-to-point IPv4:** Treat the USB cable as a raw trusted wire (use SSH, WireGuard, or TLS on top as needed).
+- **Unencrypted point-to-point IPv4/IPv6:** Treat the USB cable as a raw trusted wire (use SSH, WireGuard, or TLS on top as needed).
 - **Private VID:PID (`1d6b:0012`):** Intended for private/lab use only; override via module/CLI flags if needed.
 - **Suspend / hot-unplug:** Power-management notifier hooks and logical disconnect recovery are implemented, though physical hot-unplug and deep sleep behavior vary across motherboard/laptop USB-C controllers.
 

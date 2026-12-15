@@ -168,6 +168,24 @@ static int create_tun(void)
 	return fd;
 }
 
+static int ip_frame_len(const uint8_t *p, int n)
+{
+	if (n < 20)
+		return -1;
+	int ver = p[0] >> 4;
+	if (ver == 4) {
+		int len = (p[2] << 8) | p[3];
+		return (len >= 20 && len <= MTU) ? len : -1;
+	}
+	if (ver == 6) {
+		if (n < 40)
+			return -1;
+		int len = 40 + ((p[4] << 8) | p[5]);
+		return (len >= 40 && len <= MTU) ? len : -1;
+	}
+	return -1;
+}
+
 static int send_urb(int fd, struct usbdevfs_urb *u, int size)
 {
 	u->buffer_length = size;
@@ -252,9 +270,8 @@ static int session(int fd, int tun, int out, int in, double duration)
 				rx += n;
 				if (run) {
 					const uint8_t *p = u->buffer;
-					int len = (p[2] << 8) | p[3];
-					if (n < 20 || (p[0] >> 4) != 4 || len < 20 ||
-					    len > MTU || n != len + (!(len % 1024)) ||
+					int len = ip_frame_len(p, n);
+					if (len < 0 || n != len + (!(len % 1024)) ||
 					    write(tun, p, len) != len)
 						drops++;
 				}
@@ -272,7 +289,8 @@ static int session(int fd, int tun, int out, int in, double duration)
 				perror("tun");
 				goto end;
 			}
-			if (n < 20 || n > MTU || (p[0] >> 4) != 4) {
+			int len = ip_frame_len(p, n);
+			if (len < 0 || len != n) {
 				drops++;
 				continue;
 			}

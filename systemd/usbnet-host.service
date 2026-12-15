@@ -7,6 +7,8 @@ Wants=network-pre.target
 Type=exec
 Environment=USBNET_LOCAL_IP=10.99.0.2
 Environment=USBNET_PEER_IP=10.99.0.1
+Environment=USBNET_LOCAL_IP6=fd99::2
+Environment=USBNET_PEER_IP6=fd99::1
 ExecStart=/usr/local/bin/usbnet-host
 ExecStartPost=/usr/local/bin/usbnet-host-configure.sh
 Restart=always
