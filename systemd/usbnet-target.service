@@ -1,0 +1,15 @@
+[Unit]
+Description=USBNet direct USB-C IPv4 link target (usbnet0)
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=USBNET_LOCAL_IP=10.99.0.1
+Environment=USBNET_PEER_IP=10.99.0.2
+ExecStart=/opt/usbnet/usbnet-target-start.sh
+ExecStop=/opt/usbnet/usbnet-target-stop.sh
+
+[Install]
+WantedBy=multi-user.target
